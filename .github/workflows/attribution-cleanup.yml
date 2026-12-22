@@ -1,4 +1,4 @@
-name: pull request
+name: attribution cleanup
 
 on:
   workflow_call:
@@ -15,11 +15,11 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: pull-request-${{ github.event.pull_request.number }}
+  group: attribution-cleanup-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  hygiene:
+  cleanup:
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5

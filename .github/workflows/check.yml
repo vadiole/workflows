@@ -9,7 +9,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  hygiene:
-    uses: ./.github/workflows/pull-request.yml
+  cleanup:
+    uses: ./.github/workflows/attribution-cleanup.yml
     with:
       strict: false

@@ -1,15 +1,25 @@
 # workflows
 
-Shared GitHub Actions workflows for my repositories.
+Shared GitHub Actions workflows.
 
-## pull-request
+## attribution-cleanup
 
-Removes generated-by and requested-by lines from a pull request description, then fails when the title, description, branch name or a commit still carries AI attribution, or when a commit's author or committer is not the repository owner.
+Keeps AI attribution out of pull requests. Coding agents such as Claude Code add "Generated with Claude Code" footers, session links and co-author trailers; this workflow removes what can be removed and fails the check on the rest.
 
-Add `.github/workflows/pull-request.yml` to a repository:
+On every pull request, and again on every edit of it:
+
+- Removes from the description: "Generated with/by Claude Code" lines, `claude.ai/code` session links, "Requested by" lines that link to a session, and Claude co-author lines.
+- Fails when the title, the description, the branch name or a commit message still carries such attribution.
+- Fails when a commit's author or committer is not the repository owner.
+
+A workflow cannot rewrite commits or rename a branch, so those are reported, not fixed. Pull requests from forks are skipped.
+
+### Use
+
+Add `.github/workflows/attribution-cleanup.yml` to a repository:
 
 ```yaml
-name: pull request
+name: attribution cleanup
 
 on:
   pull_request:
@@ -20,10 +30,11 @@ permissions:
   pull-requests: write
 
 jobs:
-  hygiene:
-    uses: vadiole/workflows/.github/workflows/pull-request.yml@main
+  cleanup:
+    uses: vadiole/workflows/.github/workflows/attribution-cleanup.yml@main
 ```
 
-Inputs:
-- `strict` (default `true`): also fail on any mention of the assistant or its maker. Set `false` in repositories that hold agent settings.
+### Inputs
+
+- `strict` (default `true`): also fail on any mention of Claude or Anthropic. Set it to `false` in a repository that legitimately names them, such as one holding agent settings.
 - `authors`: extra GitHub logins allowed as commit authors, comma-separated.
