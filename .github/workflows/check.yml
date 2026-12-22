@@ -11,5 +11,3 @@ permissions:
 jobs:
   cleanup:
     uses: ./.github/workflows/attribution-cleanup.yml
-    with:
-      strict: false
