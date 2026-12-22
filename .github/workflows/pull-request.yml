@@ -1,0 +1,157 @@
+name: pull request
+
+on:
+  workflow_call:
+    inputs:
+      strict:
+        type: boolean
+        default: true
+      authors:
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: strip attribution and check the pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          STRICT: ${{ inputs.strict }}
+          AUTHORS: ${{ inputs.authors }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.request
+
+          DROP = [
+              r"^\s*(🤖\s*)?[_*]*generated (with|by) \[?claude code\]?(\([^)]*\))?[_*]*\s*$",
+              r"^\s*<?https://claude\.ai/code/\S*?>?\s*$",
+              r"^\s*[_*]*requested by\b.*claude\.ai/code/.*$",
+              r"^\s*co-authored-by:.*(claude|anthropic).*$",
+              r"^\s*claude-session:.*$",
+          ]
+          ATTRIBUTION = [
+              (r"co-authored-by:.*(claude|anthropic)", "a Claude co-author trailer"),
+              (r"claude-session:", "a Claude-Session trailer"),
+              (r"claude\.ai/code", "a claude.ai/code link"),
+              (r"generated (with|by) \[?claude", "a generated-by-Claude line"),
+              (r"noreply@anthropic\.com", "the Anthropic noreply address"),
+          ]
+          WORD = r"claude|anthropic"
+          RULE = r"^\s*([-*_]\s*){3,}$"
+
+
+          def clean(body):
+              lines = (body or "").replace("\r\n", "\n").split("\n")
+              kept = []
+              removed = False
+              after_removal = False
+              for line in lines:
+                  if any(re.match(p, line, re.I) for p in DROP):
+                      removed = True
+                      after_removal = True
+                      continue
+                  if after_removal and not line.strip() and (not kept or not kept[-1].strip()):
+                      continue
+                  after_removal = False
+                  kept.append(line)
+              if not removed:
+                  return body or ""
+              while kept and (not kept[-1].strip() or re.match(RULE, kept[-1])):
+                  kept.pop()
+              while kept and not kept[0].strip():
+                  kept.pop(0)
+              return "\n".join(kept)
+
+
+          def visible(text):
+              return re.sub(r"<!--.*?-->", "", text or "", flags=re.S)
+
+
+          def findings(where, text, strict):
+              found = [f"{where} has {label}" for pattern, label in ATTRIBUTION if re.search(pattern, text, re.I)]
+              if strict and not found and re.search(WORD, text, re.I):
+                  found.append(f"{where} mentions Claude or Anthropic")
+              return found
+
+
+          def check(pr, body, commits, allowed, strict):
+              problems = []
+              problems += findings("the title", pr["title"], strict)
+              problems += findings("the description", visible(body), strict)
+              branch = pr["head"]["ref"]
+              if re.search(WORD if strict else r"^(claude|anthropic)/", branch, re.I):
+                  problems.append(f"the branch name {branch} mentions Claude or Anthropic")
+              for commit in commits:
+                  sha = commit["sha"][:7]
+                  problems += findings(f"commit {sha}", commit["commit"]["message"], strict)
+                  for role, extra in (("author", set()), ("committer", {"web-flow"})):
+                      login = (commit.get(role) or {}).get("login")
+                      if (login or "").lower() not in allowed | extra:
+                          name = commit["commit"][role]["name"]
+                          who = login or f"{name}, an identity GitHub links to no account"
+                          problems.append(f"commit {sha} has {role} {who}")
+              return problems
+
+
+          def api(method, path, data=None):
+              request = urllib.request.Request(
+                  f"{os.environ.get('GITHUB_API_URL', 'https://api.github.com')}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+                  method=method,
+                  data=json.dumps(data).encode() if data is not None else None,
+                  headers={
+                      "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  },
+              )
+              with urllib.request.urlopen(request) as response:
+                  return json.load(response)
+
+
+          def main():
+              number = os.environ["PR_NUMBER"]
+              strict = os.environ.get("STRICT", "true") == "true"
+              allowed = {os.environ["GITHUB_REPOSITORY_OWNER"].lower()}
+              allowed |= {a.strip().lower() for a in os.environ.get("AUTHORS", "").split(",") if a.strip()}
+
+              pr = api("GET", f"pulls/{number}")
+              body = pr["body"] or ""
+              cleaned = clean(body)
+              if cleaned != body:
+                  api("PATCH", f"pulls/{number}", {"body": cleaned})
+                  print("Removed attribution lines from the description.")
+
+              commits = []
+              page = 1
+              while True:
+                  batch = api("GET", f"pulls/{number}/commits?per_page=100&page={page}")
+                  commits += batch
+                  if len(batch) < 100:
+                      break
+                  page += 1
+
+              problems = check(pr, cleaned, commits, allowed, strict)
+              for problem in problems:
+                  print(f"::error::{problem}")
+              sys.exit(1 if problems else 0)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
