@@ -27,3 +27,4 @@ jobs:
 Inputs:
 - `strict` (default `true`): also fail on any mention of the assistant or its maker. Set `false` in repositories that hold agent settings.
 - `authors`: extra GitHub logins allowed as commit authors, comma-separated.
+
